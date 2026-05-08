@@ -1,8 +1,9 @@
-import { useRef, useEffect, useState, useCallback, lazy, Suspense } from 'react';
+import { useState, lazy, Suspense } from 'react';
 
 import { useGame } from '../contexts/GameContext';
 
 import { Dice3D } from './Dice3D';
+import { GameBoard3D } from './GameBoard3D';
 import { MobileStatsSheet } from './MobileStatsSheet';
 import { MoveHistory } from './MoveHistory';
 import { PlayerList } from './PlayerList';
@@ -12,24 +13,9 @@ import { WinnerModal } from './WinnerModal';
 // Lazy load ThreeDice for bundle optimization
 const ThreeDice = lazy(() => import('./ThreeDice'));
 
-// Helper function to convert cell number to canvas coordinates
-function getCellCoordinates(cellNumber: number, cellSize: number, boardSize: number) {
-  const row = Math.floor((cellNumber - 1) / boardSize);
-  const col =
-    row % 2 === 0 ? (cellNumber - 1) % boardSize : boardSize - 1 - ((cellNumber - 1) % boardSize);
-
-  return {
-    x: col * cellSize + cellSize / 2,
-    y: (boardSize - 1 - row) * cellSize + cellSize / 2,
-  };
-}
-
 export function GameBoard() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
   const { game, players, currentPlayerId, rollDice, lastMove, moves, resetGame } = useGame();
   const board = game?.board;
-  const [canvasSize, setCanvasSize] = useState(500);
 
   const currentPlayer = players.find((p) => p.id === currentPlayerId);
   const winner = game?.winnerId ? players.find((p) => p.id === game.winnerId) : null;
@@ -39,218 +25,6 @@ export function GameBoard() {
 
   // Determine if dice should animate (only for the player who rolled)
   const shouldAnimateDice = lastMove?.playerId === currentPlayerId;
-
-  // Responsive canvas sizing
-  const updateCanvasSize = useCallback(() => {
-    if (containerRef.current) {
-      const containerWidth = containerRef.current.clientWidth - 32; // padding
-      const containerHeight = window.innerHeight - 200; // Account for header/footer
-      const maxSize = Math.min(containerWidth, containerHeight, 800); // Increased from 500
-      setCanvasSize(Math.max(280, maxSize)); // minimum 280px for playability
-    }
-  }, []);
-
-  useEffect(() => {
-    updateCanvasSize();
-    window.addEventListener('resize', updateCanvasSize);
-    return () => window.removeEventListener('resize', updateCanvasSize);
-  }, [updateCanvasSize]);
-
-  // Simple canvas-based board rendering (placeholder for WebGL)
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const rafId = requestAnimationFrame(() => {
-      const boardSize = 10;
-      const cellSize = canvasSize / boardSize;
-      const width = canvasSize;
-      const height = canvasSize;
-
-      canvas.width = width;
-      canvas.height = height;
-
-      // Draw board
-      for (let row = 0; row < boardSize; row++) {
-        for (let col = 0; col < boardSize; col++) {
-          // Convert visual row to logical row for correct cell numbering
-          const logicalRow = boardSize - 1 - row;
-          const isLogicalRowEven = logicalRow % 2 === 0;
-          const cellNumber = isLogicalRowEven
-            ? logicalRow * boardSize + col + 1
-            : logicalRow * boardSize + (boardSize - col);
-
-          const x = col * cellSize;
-          const y = row * cellSize;
-
-          // Alternating colors
-          ctx.fillStyle = (row + col) % 2 === 0 ? '#374151' : '#4B5563';
-          ctx.fillRect(x, y, cellSize, cellSize);
-
-          // Cell number (responsive font size)
-          ctx.fillStyle = '#9CA3AF';
-          const fontSize = Math.max(10, cellSize * 0.24);
-          ctx.font = `${fontSize}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.fillText(cellNumber.toString(), x + cellSize / 2, y + fontSize + 2);
-        }
-      }
-
-      // Draw snakes and ladders
-      if (board?.snakesAndLadders) {
-        board.snakesAndLadders.forEach((item) => {
-          const startCoords = getCellCoordinates(item.start, cellSize, boardSize);
-          const endCoords = getCellCoordinates(item.end, cellSize, boardSize);
-
-          // Scale factors for responsive drawing
-          const lineScale = cellSize / 50;
-
-          if (item.type === 'ladder') {
-            // Draw ladder as two parallel lines with rungs
-            ctx.strokeStyle = 'rgba(34, 197, 94, 0.8)'; // Green
-            ctx.lineWidth = Math.max(2, 3 * lineScale);
-            ctx.lineCap = 'round';
-
-            // Calculate perpendicular offset for parallel rails
-            const dx = endCoords.x - startCoords.x;
-            const dy = endCoords.y - startCoords.y;
-            const length = Math.sqrt(dx * dx + dy * dy);
-            const railOffset = 8 * lineScale;
-            const perpX = (-dy / length) * railOffset;
-            const perpY = (dx / length) * railOffset;
-
-            // Left rail
-            ctx.beginPath();
-            ctx.moveTo(startCoords.x + perpX, startCoords.y + perpY);
-            ctx.lineTo(endCoords.x + perpX, endCoords.y + perpY);
-            ctx.stroke();
-
-            // Right rail
-            ctx.beginPath();
-            ctx.moveTo(startCoords.x - perpX, startCoords.y - perpY);
-            ctx.lineTo(endCoords.x - perpX, endCoords.y - perpY);
-            ctx.stroke();
-
-            // Draw rungs
-            ctx.lineWidth = Math.max(1, 2 * lineScale);
-            const numRungs = Math.max(3, Math.floor(length / (30 * lineScale)));
-            for (let i = 1; i < numRungs; i++) {
-              const t = i / numRungs;
-              const rungX = startCoords.x + dx * t;
-              const rungY = startCoords.y + dy * t;
-              ctx.beginPath();
-              ctx.moveTo(rungX + perpX, rungY + perpY);
-              ctx.lineTo(rungX - perpX, rungY - perpY);
-              ctx.stroke();
-            }
-          } else {
-            // Draw snake as a curved wavy line
-            ctx.strokeStyle = 'rgba(239, 68, 68, 0.8)'; // Red
-            ctx.lineWidth = Math.max(3, 6 * lineScale);
-            ctx.lineCap = 'round';
-
-            const dx = endCoords.x - startCoords.x;
-            const dy = endCoords.y - startCoords.y;
-            const length = Math.sqrt(dx * dx + dy * dy);
-
-            // Draw wavy snake body using quadratic curves
-            ctx.beginPath();
-            ctx.moveTo(startCoords.x, startCoords.y);
-
-            const segments = 4;
-            const waveAmplitude = Math.min(20 * lineScale, length / 8);
-            for (let i = 1; i <= segments; i++) {
-              const t = i / segments;
-              const prevT = (i - 0.5) / segments;
-
-              // Control point with wave offset
-              const perpX = -dy / length;
-              const perpY = dx / length;
-              const waveOffset = (i % 2 === 0 ? 1 : -1) * waveAmplitude;
-
-              const cpX = startCoords.x + dx * prevT + perpX * waveOffset;
-              const cpY = startCoords.y + dy * prevT + perpY * waveOffset;
-              const endX = startCoords.x + dx * t;
-              const endY = startCoords.y + dy * t;
-
-              ctx.quadraticCurveTo(cpX, cpY, endX, endY);
-            }
-            ctx.stroke();
-
-            // Draw snake head (triangle at start - snakes go from high to low)
-            ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
-            const headSize = Math.max(5, 8 * lineScale);
-            const angle = Math.atan2(dy, dx);
-            ctx.beginPath();
-            ctx.moveTo(
-              startCoords.x + Math.cos(angle) * headSize,
-              startCoords.y + Math.sin(angle) * headSize
-            );
-            ctx.lineTo(
-              startCoords.x + Math.cos(angle + 2.5) * headSize,
-              startCoords.y + Math.sin(angle + 2.5) * headSize
-            );
-            ctx.lineTo(
-              startCoords.x + Math.cos(angle - 2.5) * headSize,
-              startCoords.y + Math.sin(angle - 2.5) * headSize
-            );
-            ctx.closePath();
-            ctx.fill();
-
-            // Draw snake tail (small circle at end)
-            ctx.beginPath();
-            ctx.arc(endCoords.x, endCoords.y, Math.max(2, 4 * lineScale), 0, Math.PI * 2);
-            ctx.fill();
-          }
-        });
-      }
-
-      // Draw players with numbers
-      const playerRadius = Math.max(10, cellSize * 0.28);
-      const playerOffset = Math.max(12, cellSize * 0.35);
-      players.forEach((player, index) => {
-        if (player.position > 0) {
-          const pos = player.position;
-          const row = Math.floor((pos - 1) / boardSize);
-          const col =
-            row % 2 === 0 ? (pos - 1) % boardSize : boardSize - 1 - ((pos - 1) % boardSize);
-
-          const x = col * cellSize + cellSize / 2;
-          const y = (boardSize - 1 - row) * cellSize + cellSize / 2;
-
-          // Offset multiple players on same cell
-          const offsetX = (index % 2) * playerOffset - playerOffset / 2;
-          const offsetY = Math.floor(index / 2) * playerOffset - playerOffset / 2;
-
-          const playerX = x + offsetX;
-          const playerY = y + offsetY;
-
-          // Draw player circle
-          ctx.beginPath();
-          ctx.arc(playerX, playerY, playerRadius, 0, Math.PI * 2);
-          ctx.fillStyle = player.color;
-          ctx.fill();
-          ctx.strokeStyle = '#fff';
-          ctx.lineWidth = Math.max(2, 3 * (cellSize / 50));
-          ctx.stroke();
-
-          // Draw player number
-          const playerNumber = index + 1;
-          const numberFontSize = Math.max(10, playerRadius * 1.2);
-          ctx.fillStyle = '#fff';
-          ctx.font = `bold ${numberFontSize}px sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(playerNumber.toString(), playerX, playerY);
-        }
-      });
-    }); // end requestAnimationFrame
-
-    return () => cancelAnimationFrame(rafId);
-  }, [players, board, canvasSize]);
 
   return (
     <div data-testid="game-board" className="flex min-h-[100dvh] flex-col lg:flex-row">
@@ -290,14 +64,20 @@ export function GameBoard() {
         </button>
       </div>
 
-      {/* Game Board - centered and responsive */}
-      <div ref={containerRef} className="flex flex-1 items-center justify-center p-4">
-        <div className="rounded-xl bg-slate-800/50 p-2 backdrop-blur sm:p-4">
-          <canvas
-            ref={canvasRef}
-            className="rounded-lg"
-            style={{ width: `${canvasSize}px`, height: `${canvasSize}px` }}
-          />
+      {/* Game Board - 3D Scene */}
+      <div className="flex flex-1 items-center justify-center p-4">
+        <div className="aspect-square w-full max-w-[800px] rounded-xl bg-slate-800/50 p-2 backdrop-blur sm:p-4">
+          {board ? (
+            <GameBoard3D
+              board={board}
+              players={players}
+              currentPlayerPosition={currentPlayer?.position ?? 0}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center text-slate-400">
+              Loading board...
+            </div>
+          )}
         </div>
       </div>
 
