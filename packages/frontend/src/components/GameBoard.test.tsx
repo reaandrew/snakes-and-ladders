@@ -20,6 +20,16 @@ vi.mock('./ThreeDice', () => ({
   )),
 }));
 
+// Mock GameBoard3D to avoid WebGL in tests
+vi.mock('./GameBoard3D', () => ({
+  GameBoard3D: vi.fn(({ board, players }: { board: BoardConfig; players: Player[] }) => (
+    <div data-testid="game-board-3d">
+      <span>3D Board: {board.size} cells</span>
+      <span>{players.length} players</span>
+    </div>
+  )),
+}));
+
 // Mock Three.js to avoid WebGL errors in tests
 vi.mock('three', () => ({
   Scene: vi.fn(),
@@ -39,28 +49,6 @@ vi.mock('three', () => ({
   CanvasTexture: vi.fn(() => ({ needsUpdate: false })),
   Euler: vi.fn(),
 }));
-
-// Mock canvas context
-const createMockCanvasContext = () => ({
-  fillRect: vi.fn(),
-  fillText: vi.fn(),
-  strokeRect: vi.fn(),
-  beginPath: vi.fn(),
-  moveTo: vi.fn(),
-  lineTo: vi.fn(),
-  stroke: vi.fn(),
-  arc: vi.fn(),
-  fill: vi.fn(),
-  closePath: vi.fn(),
-  quadraticCurveTo: vi.fn(),
-  clearRect: vi.fn(),
-  fillStyle: '',
-  strokeStyle: '',
-  lineWidth: 1,
-  lineCap: 'butt',
-  font: '',
-  textAlign: 'start',
-});
 
 const mockBoardConfig: BoardConfig = {
   size: 100,
@@ -95,24 +83,10 @@ const mockUseGame = useGame as Mock;
 
 describe('GameBoard', () => {
   let rollDiceMock: Mock;
-  let mockContext: ReturnType<typeof createMockCanvasContext>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     rollDiceMock = vi.fn();
-    mockContext = createMockCanvasContext();
-
-    // Mock requestAnimationFrame to run callbacks synchronously (jsdom doesn't flush rAF)
-    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      cb(0);
-      return 0;
-    });
-    vi.stubGlobal('cancelAnimationFrame', vi.fn());
-
-    // Mock canvas getContext
-    HTMLCanvasElement.prototype.getContext = vi.fn(
-      () => mockContext
-    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
     mockUseGame.mockReturnValue({
       game: createMockGame(),
@@ -140,11 +114,11 @@ describe('GameBoard', () => {
       expect(screen.getAllByText('Test Player').length).toBeGreaterThan(0);
     });
 
-    it('renders canvas', () => {
-      const { container } = render(<GameBoard />);
+    it('renders the 3D game board', () => {
+      render(<GameBoard />);
 
-      const canvas = container.querySelector('canvas');
-      expect(canvas).toBeInTheDocument();
+      expect(screen.getByTestId('game-board-3d')).toBeInTheDocument();
+      expect(screen.getByText('3D Board: 100 cells')).toBeInTheDocument();
     });
 
     it('renders dice component', () => {
@@ -190,6 +164,26 @@ describe('GameBoard', () => {
       render(<GameBoard />);
 
       expect(screen.getByText('Your position: 0')).toBeInTheDocument();
+    });
+
+    it('shows loading message when board is not available', () => {
+      const gameWithNoBoard = createMockGame();
+      // @ts-expect-error - testing undefined board scenario
+      gameWithNoBoard.board = undefined;
+
+      mockUseGame.mockReturnValue({
+        game: gameWithNoBoard,
+        players: [createMockPlayer()],
+        currentPlayerId: 'player-1',
+        rollDice: rollDiceMock,
+        lastMove: null,
+        moves: [],
+        resetGame: vi.fn(),
+      });
+
+      render(<GameBoard />);
+
+      expect(screen.getByText('Loading board...')).toBeInTheDocument();
     });
   });
 
@@ -420,64 +414,15 @@ describe('GameBoard', () => {
     });
   });
 
-  describe('Canvas Rendering', () => {
-    it('gets 2D context from canvas', () => {
+  describe('3D Board Rendering', () => {
+    it('renders 3D board with correct board data', () => {
       render(<GameBoard />);
 
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d');
+      expect(screen.getByTestId('game-board-3d')).toBeInTheDocument();
+      expect(screen.getByText('3D Board: 100 cells')).toBeInTheDocument();
     });
 
-    it('draws board cells', () => {
-      render(<GameBoard />);
-
-      // Should draw 100 cells (10x10 board)
-      expect(mockContext.fillRect).toHaveBeenCalled();
-    });
-
-    it('draws cell numbers', () => {
-      render(<GameBoard />);
-
-      expect(mockContext.fillText).toHaveBeenCalled();
-    });
-
-    it('draws snakes and ladders', () => {
-      render(<GameBoard />);
-
-      // Should draw lines for snakes and ladders
-      expect(mockContext.beginPath).toHaveBeenCalled();
-      expect(mockContext.stroke).toHaveBeenCalled();
-    });
-
-    it('draws players on the board', () => {
-      render(<GameBoard />);
-
-      // Should draw player circles
-      expect(mockContext.arc).toHaveBeenCalled();
-      expect(mockContext.fill).toHaveBeenCalled();
-    });
-
-    it('does not draw players at position 0', () => {
-      // Reset mock to clear previous arc calls
-      mockContext.arc.mockClear();
-
-      mockUseGame.mockReturnValue({
-        game: createMockGame({ board: { size: 100, snakesAndLadders: [] } }), // No snakes/ladders
-        players: [createMockPlayer({ position: 0 })],
-        currentPlayerId: 'player-1',
-        rollDice: rollDiceMock,
-        lastMove: null,
-        moves: [],
-        resetGame: vi.fn(),
-      });
-
-      render(<GameBoard />);
-
-      // With no snakes/ladders and player at position 0, no arcs should be drawn
-      expect(mockContext.arc).not.toHaveBeenCalled();
-    });
-
-    it('handles multiple players on different positions', () => {
+    it('renders 3D board with players', () => {
       const players = [
         createMockPlayer({ id: 'player-1', name: 'Alice', position: 10, color: '#EF4444' }),
         createMockPlayer({ id: 'player-2', name: 'Bob', position: 20, color: '#3B82F6' }),
@@ -495,85 +440,7 @@ describe('GameBoard', () => {
 
       render(<GameBoard />);
 
-      // Both players should be drawn
-      expect(mockContext.arc).toHaveBeenCalled();
-    });
-
-    it('handles canvas context being null gracefully', () => {
-      HTMLCanvasElement.prototype.getContext = vi.fn(
-        () => null
-      ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
-
-      // Should not throw
-      expect(() => render(<GameBoard />)).not.toThrow();
-    });
-  });
-
-  describe('Board without snakes and ladders', () => {
-    it('renders board without snakes and ladders', () => {
-      mockUseGame.mockReturnValue({
-        game: createMockGame({
-          board: { size: 100, snakesAndLadders: [] },
-        }),
-        players: [createMockPlayer()],
-        currentPlayerId: 'player-1',
-        rollDice: rollDiceMock,
-        lastMove: null,
-        moves: [],
-        resetGame: vi.fn(),
-      });
-
-      // Should not throw
-      expect(() => render(<GameBoard />)).not.toThrow();
-    });
-  });
-
-  describe('Game without board', () => {
-    it('handles game without board config', () => {
-      const gameWithNoBoard = createMockGame();
-      // @ts-expect-error - testing undefined board scenario
-      gameWithNoBoard.board = undefined;
-
-      mockUseGame.mockReturnValue({
-        game: gameWithNoBoard,
-        players: [createMockPlayer()],
-        currentPlayerId: 'player-1',
-        rollDice: rollDiceMock,
-        lastMove: null,
-        moves: [],
-        resetGame: vi.fn(),
-      });
-
-      // Should not throw
-      expect(() => render(<GameBoard />)).not.toThrow();
-    });
-  });
-
-  describe('Multiple players on same cell', () => {
-    it('offsets players on the same cell', () => {
-      const players = [
-        createMockPlayer({ id: 'player-1', name: 'Alice', position: 10 }),
-        createMockPlayer({ id: 'player-2', name: 'Bob', position: 10 }),
-        createMockPlayer({ id: 'player-3', name: 'Charlie', position: 10 }),
-      ];
-
-      mockUseGame.mockReturnValue({
-        game: createMockGame(),
-        players,
-        currentPlayerId: 'player-1',
-        rollDice: rollDiceMock,
-        lastMove: null,
-        moves: [],
-        resetGame: vi.fn(),
-      });
-
-      render(<GameBoard />);
-
-      // All three players should be drawn with different positions
-      const arcCalls = mockContext.arc.mock.calls;
-      // Filter out snake/ladder endpoint arcs (4 endpoints for 2 snakes/ladders)
-      // Each player has 1 arc call
-      expect(arcCalls.length).toBeGreaterThanOrEqual(3);
+      expect(screen.getByText('2 players')).toBeInTheDocument();
     });
   });
 

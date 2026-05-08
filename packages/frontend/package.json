@@ -17,6 +17,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@react-three/drei": "^9.122.0",
+    "@react-three/fiber": "^8.18.0",
     "@snakes-and-ladders/shared": "workspace:*",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
